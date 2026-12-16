@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Call Helper · Phase 0 lab</title>
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<header>
+  <h1>Call Helper · Phase 0 lab</h1>
+  <p>Tests to run before we build the real extension; each card answers one question. When you're done,
+    press <b>Copy report</b> at the bottom and paste it back to Claude.</p>
+  <p class="env" id="env"></p>
+</header>
+
+<main>
+<section class="card">
+  <h2>Transcription settings</h2>
+  <p class="q">Used by cards 1, 2 and 3.</p>
+  <div class="row">
+    <label>Language
+      <select id="sp-lang">
+        <option value="en-US">English (US)</option>
+        <option value="en-GB">English (UK)</option>
+        <option value="es-CO">Español (Colombia)</option>
+        <option value="es-MX">Español (México)</option>
+        <option value="es-ES">Español (España)</option>
+        <option value="pt-BR">Português (Brasil)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="sp-local" checked> On this computer only (nothing sent to Google)</label>
+  </div>
+  <div class="row">
+    <span>On-device speech for this language: <b id="sp-status">checking…</b></span>
+    <button id="sp-install" hidden>Download it (about 60 MB, once)</button>
+  </div>
+  <div class="row">
+    <label>Pause that ends a turn <input type="range" id="hang" min="400" max="2000" step="100" value="900"></label>
+    <b id="hang-val">900 ms</b>
+  </div>
+</section>
+
+<section class="card">
+  <h2>1 · Me: your microphone</h2>
+  <p class="q">Can we hear you, tell when you stop talking, and transcribe you?</p>
+  <div class="row">
+    <label>Microphone <select id="me-device"><option value="">Default</option></select></label>
+    <button class="primary" id="me-start">Start mic</button>
+    <button id="me-stop" disabled>Stop</button>
+    <label class="check"><input type="checkbox" id="me-transcribe" checked> Transcribe</label>
+  </div>
+  <div class="meter"><div class="bar" id="me-bar"></div><div class="thr" id="me-thr"></div></div>
+  <div class="status">Now: <b id="me-state">off</b> <span class="hint">(the dark line is the "speaking" threshold)</span></div>
+  <div class="cols">
+    <div><h3>Turns</h3><ol class="segs" id="me-segs"></ol></div>
+    <div><h3>Transcript</h3><div class="text" id="me-text"></div><div class="partial" id="me-partial"></div></div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>2 · Them: the call's audio</h2>
+  <p class="q">Can we hear the other people in a browser call, without muting them for you?</p>
+  <p class="how">Open a call in another tab (Meet, Zoom or Teams in the browser), or any tab playing people talking,
+    like a YouTube interview. Try both ways:</p>
+  <div class="row">
+    <button class="primary" id="them-share">A · Share a tab…</button>
+    <label class="check"><input type="checkbox" id="them-dropvideo" checked> Keep only the audio</label>
+    <span class="hint">Pick the tab and leave "Also share tab audio" on.</span>
+  </div>
+  <div class="row">
+    <label>B · No picker: <select id="them-tab"></select></label>
+    <button id="them-refresh" title="Refresh the list">↻</button>
+    <button class="primary" id="them-capture">Capture this tab</button>
+  </div>
+  <p class="hint">B only works on a tab where you clicked the Call Helper icon (★ in the list). Go to the call tab,
+    click the icon, and it brings you back here with that tab chosen.</p>
+  <div class="row">
+    <button id="them-stop" disabled>Stop</button>
+    <label class="check"><input type="checkbox" id="them-transcribe" checked> Transcribe</label>
+  </div>
+  <div class="meter"><div class="bar" id="them-bar"></div><div class="thr" id="them-thr"></div></div>
+  <div class="status">Now: <b id="them-state">off</b></div>
+  <div class="cols">
+    <div><h3>Turns</h3><ol class="segs" id="them-segs"></ol></div>
+    <div><h3>Transcript</h3><div class="text" id="them-text"></div><div class="partial" id="them-partial"></div></div>
+  </div>
+  <p class="hint"><b>Check two things.</b> (1) You can still hear the call while it's captured.
+    (2) With Transcribe on, stay silent while they talk. If their words show up here, Chrome is transcribing the
+    call audio. If nothing shows up, or your own words do, Chrome ignored the call audio and listened to your mic.</p>
+</section>
+
+<section class="card">
+  <h2>3 · Both at once, in the background</h2>
+  <p class="q">Does it keep working from a hidden background page (what the real extension will use)?</p>
+  <div class="row">
+    <label class="check"><input type="checkbox" id="off-tab" checked> Include the tab chosen in 2B</label>
+    <label class="check"><input type="checkbox" id="off-transcribe" checked> Transcribe</label>
+    <button class="primary" id="off-start">Start in background</button>
+    <button id="off-stop">Stop</button>
+  </div>
+  <p class="hint">Stop cards 1 and 2 first. Once it's running, switch to the call tab for a minute, then come back:
+    the turns should have kept coming.</p>
+  <div class="two">
+    <div>
+      <h3>Me</h3>
+      <div class="meter"><div class="bar" id="off-me-bar"></div><div class="thr" id="off-me-thr"></div></div>
+      <div class="status">Now: <b id="off-me-state">off</b></div>
+      <div class="text" id="off-me-text"></div><div class="partial" id="off-me-partial"></div>
+    </div>
+    <div>
+      <h3>Them</h3>
+      <div class="meter"><div class="bar" id="off-them-bar"></div><div class="thr" id="off-them-thr"></div></div>
+      <div class="status">Now: <b id="off-them-state">off</b></div>
+      <div class="text" id="off-them-text"></div><div class="partial" id="off-them-partial"></div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Turn timeline</h2>
+  <p class="q">Where the real extension would act. Each time "Them" finishes, it would ask the AI.</p>
+  <ol class="turns" id="turns"></ol>
+</section>
+
+<section class="card">
+  <h2>4 · AI: Ollama on this computer or another one</h2>
+  <p class="q">Can this extension reach your model, and how fast is it with a prompt the size of a live call?</p>
+  <div class="row">
+    <label>Server <input id="ai-url" type="text" size="30" value="http://localhost:11434"></label>
+    <button class="primary" id="ai-connect">Connect</button>
+  </div>
+  <details>
+    <summary>Ollama on another computer (or a 403 error): setup</summary>
+    <p>On the computer that runs Ollama, let it listen on the network and accept this extension, then restart Ollama.
+      This extension's ID is <code class="ext-id"></code>.</p>
+    <p><b>Mac</b> (then quit Ollama from the menu bar and open it again):</p>
+    <pre>launchctl setenv OLLAMA_HOST "0.0.0.0:11434"
+launchctl setenv OLLAMA_ORIGINS "chrome-extension://<span class="ext-id"></span>"</pre>
+    <p><b>Windows</b> (then quit Ollama from the tray and start it again):</p>
+    <pre>setx OLLAMA_HOST "0.0.0.0:11434"
+setx OLLAMA_ORIGINS "chrome-extension://<span class="ext-id"></span>"</pre>
+    <p><b>Linux</b>: <code>sudo systemctl edit ollama.service</code>, add the lines below, then
+      <code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart ollama</code></p>
+    <pre>[Service]
+Environment="OLLAMA_HOST=0.0.0.0:11434"
+Environment="OLLAMA_ORIGINS=chrome-extension://<span class="ext-id"></span>"</pre>
+    <p>Here, use <code>http://&lt;that computer's IP&gt;:11434</code>. For Ollama on this computer, only the
+      ORIGINS line is needed, and only if Connect reports a 403.</p>
+    <p class="warn">Listening on 0.0.0.0 lets anyone on that network use the model, with no password. Do it on a
+      network you trust. Tailscale is a safer way to reach it, even from outside the office.</p>
+  </details>
+  <div class="row">
+    <label>Model <select id="ai-model"></select></label>
+    <span class="hint" id="ai-model-info"></span>
+  </div>
+  <div class="row">
+    <button id="ai-quick">Quick test (also loads the model)</button>
+    <button class="primary" id="ai-call">Call-sized test</button>
+  </div>
+  <div class="answer" id="ai-out"></div>
+</section>
+
+<section class="card">
+  <h2>Report</h2>
+  <p class="q">What the tests found: settings, timings, errors and word counts. Not the words anyone said.</p>
+  <textarea id="report" readonly rows="14"></textarea>
+  <div class="row"><button class="primary" id="copy-report">Copy report</button><span id="copied" class="hint"></span></div>
+</section>
+</main>
+
+<script src="../shared/audio.js"></script>
+<script src="../shared/speech.js"></script>
+<script src="lab.js"></script>
+<script src="ollama-lab.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Call Helper (Phase 0 lab)",
+  "version": "0.0.1",
+  "description": "Live help in interviews, demos and presentations, with your own local or cloud AI. Phase 0: test bench.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "offscreen", "tabCapture", "tabs"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Call Helper lab"
+  }
+}
