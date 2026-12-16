@@ -133,18 +133,18 @@ JSON messages (`chrome.runtime.sendMessage(otherId, …)` /
 | Actions | Suggestions are text | "Show step 7" (through its own confirm) |
 | Record | Markdown / JSON export | Questions saved to step notes |
 
-Messages: `PING`, `LIST_TOURS`, `GET_TOUR_CARDS`, `STEP_CHANGED` (event),
-`JUMP_TO_STEP`, `SAVE_QUESTIONS`. If Demo Training doesn't answer `PING`,
-Call Helper runs standalone. Demo Training asks once before sharing tours.
-Both manifests get a fixed `"key"` so extension IDs stay stable while
-developing.
+Messages: see `shared/bridge.js` (built 2026-12-16, protocol 2). Demo
+Training sends a snapshot (`STATE`) on every change; Call Helper asks `PING`,
+`GET_STATE`, `GET_TOUR`, and `ACTION` for the actions Demo Training lists
+(so far `tickCheck`). If Demo Training doesn't answer `PING`, Call Helper
+runs standalone. `tools/check-bridge.mjs` checks both sides still fit.
 
 ## Phases
 
 | Phase | Delivers |
 |---|---|
-| **0: Tests** (now) | The lab: mic, call audio (A and B), in a background page, on-device speech, Ollama on this or another computer with call-sized timings |
-| **1: Core loop, mic only** | Side panel, playbook editor and templates, AI connection setup, hotkey to ask, live transcript, chapters by hotkey, record export |
+| **0: Tests** (done 2026-12-16, transcription of the call still to check in real Chrome) | The lab: mic, call audio (A and B), in a background page, on-device speech, Ollama on this or another computer with call-sized timings |
+| **1: Core loop** (built 2026-12-16) | Side panel, playbook editor and templates (incl. podcast host/guest), no-playbook sessions, AI connection setup, hotkey/typed ask, live transcript, chapters by hotkey, record export. Pulled in from Phase 2: call-tab audio (no picker), coverage auto-tick, talk-ratio meter, opt-in auto-ask |
 | **2: Their audio + Answer + Coverage** | Call audio as "them", automatic turn ends, question detection, coverage tracking and nudges, talk-ratio meter |
 | **3: Refocus + after the session** | Drift detection, post-session summary, session history, "add these questions to the playbook" |
 | **4: Demo Training gear** | The messages above, on both sides |
@@ -155,5 +155,7 @@ developing.
   code gets the same licence.
 - Default trigger: hotkey only, with automatic triggering opt-in until
   question detection proves itself?
-- Where suggestions show while presenting with Demo Training (Phase 4). Only
-  one extension's side panel is visible at a time.
+- ~~Where suggestions show while presenting with Demo Training.~~ Decided
+  and built 2026-12-16: Demo Training shows this extension's own panel page
+  in a strip at the bottom of its side panel (compact when closed, the full
+  panel when open). Nothing is rebuilt in Demo Training.

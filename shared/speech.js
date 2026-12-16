@@ -44,6 +44,16 @@ class ChTranscriber {
   }
 
   begin() {
+    // If Chrome won't run two transcriptions at once (mic and call), the two
+    // would stop each other forever; give up on this one instead.
+    const t = Date.now();
+    this.begins = (this.begins || []).filter((b) => t - b < 15000);
+    this.begins.push(t);
+    if (this.begins.length > 6) {
+      this.running = false;
+      this.onError('kept stopping, maybe because another transcription is running at the same time; stopped');
+      return;
+    }
     const r = new ChSR();
     r.lang = this.lang;
     r.continuous = true;

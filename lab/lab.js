@@ -128,7 +128,9 @@ $('#me-start').addEventListener('click', async () => {
         deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
+        // Never adjust the mic volume: the call app (Meet, Zoom, Teams) does
+        // that, and two programs moving it would fight.
+        autoGainControl: false,
       },
     });
     await watchOnPage('me', stream, false);

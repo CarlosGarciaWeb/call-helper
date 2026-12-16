@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Call Helper · Allow the microphone</title>
+<style>
+  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d2330; background: #f6f7f9;
+    display: grid; place-items: center; min-height: 100vh; margin: 0; }
+  main { background: #fff; border: 1px solid #e3e6eb; border-radius: 12px; padding: 28px 32px; max-width: 440px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 0; background: #2f6fde; color: #fff; cursor: pointer; }
+  #msg { margin-top: 12px; color: #5d6675; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Allow the microphone once</h1>
+  <p>Call Helper listens in a hidden background page, which can't show Chrome's permission prompt. Allow the
+    microphone here once and it works from then on.</p>
+  <button id="allow">Allow the microphone</button>
+  <p id="msg"></p>
+</main>
+<script src="mic.js"></script>
+</body>
+</html>

@@ -15,7 +15,9 @@ async function chAudioContext(existing) {
     ctx.chWorklet = true;
   }
   if (ctx.state !== 'running') {
-    try { await ctx.resume(); } catch (e) { /* reported by the caller via ctx.state */ }
+    // resume() can wait forever when there's no audio output; don't let it
+    // block a session from starting (the caller reports ctx.state).
+    try { await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))]); } catch (e) { /* see above */ }
   }
   return ctx;
 }

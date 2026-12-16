@@ -1,16 +1,70 @@
 {
   "manifest_version": 3,
-  "name": "Call Helper (Phase 0 lab)",
-  "version": "0.0.1",
-  "description": "Live help in interviews, demos and presentations, with your own local or cloud AI. Phase 0: test bench.",
+  "name": "Call Helper",
+  "version": "0.1.0",
+  "description": "Live help in interviews, demos, podcasts and presentations, with your own local or cloud AI.",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "offscreen", "tabCapture", "tabs"],
-  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": [
+    "storage",
+    "offscreen",
+    "tabCapture",
+    "tabs",
+    "sidePanel",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
+  "side_panel": {
+    "default_path": "sidepanel/panel.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["sidepanel/panel.html"],
+      "extension_ids": ["koimfmlnmhheamncgfhdhibmdkpfhdop"]
+    }
+  ],
   "action": {
-    "default_title": "Call Helper lab"
+    "default_title": "Call Helper",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "ask": {
+      "suggested_key": {
+        "default": "Alt+Shift+A"
+      },
+      "description": "Help me answer what was just said"
+    },
+    "next-chapter": {
+      "suggested_key": {
+        "default": "Alt+Shift+N"
+      },
+      "description": "Move to the next part of the agenda"
+    },
+    "mark": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "Mark this moment in the record"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   }
 }

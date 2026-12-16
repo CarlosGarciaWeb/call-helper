@@ -43,7 +43,8 @@ async function start(o) {
   send('', 'info', { text: `audio context is ${ctx.state}` });
   try {
     const mic = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      // autoGainControl off: the call app owns the mic volume (see lab.js).
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
     });
     watch('me', mic, false, o);
     send('me', 'info', { text: 'mic on in the background page' });
