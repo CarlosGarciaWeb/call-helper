@@ -1,10 +1,11 @@
 # Call Helper
 
 Live help in interviews, demos, podcasts and presentations, with your own
-local or cloud AI. Free. It lives in Chrome's side panel. See
+local or cloud AI. Free and open source (MIT). It lives in Chrome's side panel. See
 [PLAN.md](PLAN.md) for where it's going.
 
-**Status: Phase 1.** Built:
+**Status: Phase 1 done, most of Phase 2 and the Demo Training
+connection built.** Built:
 - playbooks;
 - sessions that listen to your mic and the call tab;
 - cards, answers and checks:
@@ -121,3 +122,9 @@ Transcription runs on this computer unless you turn that off in Settings.
 Your AI gets a short request only when you ask for help, or when you turn on
 "Ask the AI as soon as they finish a question". The request goes straight to
 the model or provider you chose.
+
+## License
+
+[MIT](LICENSE): free to use, change and share, including with any AI model or
+subscription you connect. Demo Training is a separate extension under its own
+license; nothing here depends on it.

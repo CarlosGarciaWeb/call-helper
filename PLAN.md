@@ -113,9 +113,10 @@ call tab ──┘   (offscreen document)   └─> Turn{them,t0,t1,text, chapte
   A higher priority cancels a lower one. A newer job replaces an older one of
   the same priority.
 - **AI connection:** same approach as Demo Training's `sidepanel/ai.js`. Plain
-  `fetch`, the user's own key or local server, nothing in between. For Ollama,
-  use the native `/api/chat` instead of `/v1`, for `num_ctx`, `keep_alive`,
-  JSON `format` and streaming. Add a warm-up call when a session starts.
+  `fetch`, the user's own key or local server, nothing in between. Ollama
+  (or LM Studio) goes through its OpenAI-compatible `/v1`, the same setup as
+  Demo Training's; Anthropic, OpenAI and Gemini take the user's own key. A
+  warm-up call loads the model when a session starts.
 - **Ollama on another computer:** a setup guide with the exact commands
   (`OLLAMA_HOST`, `OLLAMA_ORIGINS`). The extension asks permission for that
   one address only, when needed, instead of `<all_urls>`.
@@ -145,9 +146,9 @@ runs standalone. `tools/check-bridge.mjs` checks both sides still fit.
 |---|---|
 | **0: Tests** (done 2026-12-16, transcription of the call still to check in real Chrome) | The lab: mic, call audio (A and B), in a background page, on-device speech, Ollama on this or another computer with call-sized timings |
 | **1: Core loop** (built 2026-12-16) | Side panel, playbook editor and templates (incl. podcast host/guest), no-playbook sessions, AI connection setup, hotkey/typed ask, live transcript, chapters by hotkey, record export. Pulled in from Phase 2: call-tab audio (no picker), coverage auto-tick, talk-ratio meter, opt-in auto-ask |
-| **2: Their audio + Answer + Coverage** | Call audio as "them", automatic turn ends, question detection, coverage tracking and nudges, talk-ratio meter |
-| **3: Refocus + after the session** | Drift detection, post-session summary, session history, "add these questions to the playbook" |
-| **4: Demo Training gear** | The messages above, on both sides |
+| **2: Their audio + Answer + Coverage** (mostly built; coverage nudges not yet) | Call audio as "them", automatic turn ends, question detection, coverage tracking and nudges, talk-ratio meter |
+| **3: Refocus + after the session** (not started) | Drift detection, post-session summary, session history, "add these questions to the playbook" |
+| **4: Demo Training gear** (built, protocol 2) | The messages above, on both sides |
 
 ## Open decisions
 

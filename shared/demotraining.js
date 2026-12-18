@@ -55,6 +55,34 @@ async function chDtState() {
   return (await chrome.storage.session.get('dtState')).dtState || null;
 }
 
+// A fresh snapshot, or null when Demo Training doesn't answer (not
+// installed, switched off): unlike chDtState, never an old one.
+async function chDtFreshState() {
+  const res = await chDt({ type: 'GET_STATE' });
+  return res && res.state ? res.state : null;
+}
+
+// The tour open in Demo Training's panel (snapshot field `open`, newer
+// Demo Training only): {tourId, tourName}, or null.
+function chDtOpenOf(state) {
+  return state && state.open && typeof state.open.tourId === 'string' ? state.open : null;
+}
+
+// Play a tour in Demo Training, in a new tab. Only after the person agreed;
+// null when this Demo Training can't (older version).
+async function chDtPlayTour(tourId) {
+  return chDtAction('playTour', { tourId, stepIndex: 0 });
+}
+
+// This page inside Demo Training's panel: tell the background which window,
+// so a click on the toolbar icon marks the call tab without swapping
+// Demo Training's panel for this one. Reconnects if the background restarts.
+function chDtEmbedConnect() {
+  const port = chrome.runtime.connect({ name: 'ch-embed' });
+  chrome.windows.getCurrent().then((w) => port.postMessage({ windowId: w.id }), () => {});
+  port.onDisconnect.addListener(() => { setTimeout(chDtEmbedConnect, 1000); });
+}
+
 async function chDtTours() {
   const res = await chDt({ type: 'GET_STATE' });
   return res && res.state ? res.state.tours || [] : null;

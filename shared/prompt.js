@@ -29,7 +29,8 @@ Reply with JSON only: {"kind": "answer" | "show" | "ask", "text": "...", "ref": 
 - show: what to show on screen next, at most 15 words.
 - ask: a question the person should ask the other side, at most 20 words.
 ref is the label of the card you used (like C2), or "" if none.
-Never invent facts about the people, their company or product, numbers, prices or promises. If you're unsure, say so in a few words.
+Never invent facts about the people, their company or product, numbers, prices, plans, events they will attend, or promises. If the cards don't say, answer with a holding line such as "I'll check and get back to you".
+The words come from live speech recognition and contain sound-alike mistakes (like "prize" for "price", "Robert" for "robot"): answer what they most likely meant.
 Write in the language of the question.`;
 }
 

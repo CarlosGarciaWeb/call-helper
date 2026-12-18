@@ -31,7 +31,10 @@ const st = {
   liveIndex: null,
   partial: { me: '', them: '' },
   status: '',
-  start: { playbookId: '', tabId: '', consent: false },
+  // picked: the person chose the playbook (stop following Demo Training's).
+  // confirmDemo: Start asked "play the demo too?". demoNudge: the tour
+  // Demo Training started playing while nothing listened.
+  start: { playbookId: '', tabId: '', consent: false, picked: false, confirmDemo: false, demoNudge: '' },
   tabs: [],
   invokedTabId: null,
   mic: 'prompt',
@@ -42,9 +45,12 @@ const st = {
   aiStatus: '',
   dtTours: null, // Demo Training's tours, when it's installed
   dtPlayback: null, // the step Demo Training is showing, if a tour is playing
+  dtOpen: null, // the tour open in Demo Training's panel: {tourId, tourName}
   confirm: null, // a destructive button waiting for its second click
   find: '',
   earlier: false,
+  unfold: null, // an answered question opened again (its id)
+  coveredOpen: false, // the "Covered" list in the checklist is open
 };
 
 // ---------- tiny DOM helpers ----------
@@ -118,7 +124,7 @@ function go(view) {
 // strip starts small, and this page shows one glanceable view; opened up,
 // it's the whole panel as usual.
 const EMBED = chDtEmbedded();
-if (EMBED) document.documentElement.classList.add('embed');
+if (EMBED) { document.documentElement.classList.add('embed'); chDtEmbedConnect(); }
 const compact = () => EMBED && window.innerHeight < 170;
 let wasCompact = compact();
 
@@ -165,8 +171,21 @@ async function refreshMic() {
   }
 }
 
+// Chrome won't say whether on-device speech is ready to a page shown inside
+// another extension (it answers "unavailable"), though the transcribing
+// itself runs in our background page and works. So the normal panel saves
+// its answer, and inside Demo Training we go by that; with none saved yet,
+// no warning.
 async function refreshSpeech() {
-  st.speech = await chSpeechLocalStatus(st.settings.lang);
+  const lang = st.settings.lang;
+  const own = await chSpeechLocalStatus(lang);
+  const { speechStatus } = await chrome.storage.local.get('speechStatus');
+  if (!EMBED) {
+    chrome.storage.local.set({ speechStatus: { ...(speechStatus || {}), [lang]: own } });
+    st.speech = own;
+  } else {
+    st.speech = own === 'available' ? own : (speechStatus && speechStatus[lang]) || '';
+  }
   if (st.view === 'home' || st.view === 'settings') render();
 }
 
@@ -183,6 +202,8 @@ function toEngine(msg) {
 
 function setLive(session) {
   st.live = session;
+  session.muted = session.muted || {};
+  session.pauses = session.pauses || [];
   st.liveIndex = chCardIndex(session.playbook.cards);
   st.partial = { me: '', them: '' };
   st.find = '';
@@ -204,27 +225,63 @@ function viewHome() {
 
 function startCard() {
   const s = st.settings;
-  const startBtn = btn('Start', startSession, { class: 'primary wide', disabled: !st.start.consent });
+  const startBtn = btn('Start', () => startSession(), { class: 'primary wide', disabled: !st.start.consent });
   const tabOpts = [['', 'Only my microphone'],
     ...st.tabs.map((t) => [String(t.id), `${t.id === st.invokedTabId ? '★ ' : ''}${t.title}`])];
+  const tourId = dtTourPicked();
+  const nudge = st.start.demoNudge;
+  const nudgeTour = st.dtPlayback && st.dtPlayback.tourId;
   return card(
     el('h2', {}, 'Start a session'),
+    nudge && el('div', { class: 'nudge' },
+      el('b', {}, `▶ Demo Training is playing “${nudge}”.`),
+      ' Nothing is listening yet: check their audio below, then press Start.',
+      nudgeTour && st.start.playbookId !== CH_DT_PREFIX + nudgeTour
+        && btn('Use this tour', () => { st.start.playbookId = CH_DT_PREFIX + nudgeTour; render(); }, { class: 'link' })),
     field('Playbook', sel([['', 'No playbook (just listen)'], ...sortedPlaybooks().map((p) => [p.id, p.name]),
       ...(st.dtTours || []).map((t) => [CH_DT_PREFIX + t.id, `Demo Training · ${t.name} (${t.steps} steps)`])],
-      st.start.playbookId, (v) => { st.start.playbookId = v; render(); }), dtHint()),
-    field('Their audio', sel(tabOpts, st.start.tabId, (v) => { st.start.tabId = v; }),
-      'To hear the other side, go to the call tab (Meet, Zoom or Teams in Chrome, Riverside, StreamYard…) and click the Call Helper icon there. It gets a ★ here.'),
+      st.start.playbookId, (v) => { st.start.playbookId = v; st.start.picked = true; st.start.confirmDemo = false; render(); }), dtHint()),
+    field('Their audio', sel(tabOpts, st.start.tabId, (v) => { st.start.tabId = v; render(); }),
+      `To hear the other side, go to the call tab (Meet, Zoom or Teams in Chrome, Riverside, StreamYard…) and click the Call Helper icon there${EMBED ? ' (this panel stays open)' : ''}. It gets a ★ here.`),
+    audioWarning(tourId || nudge),
     st.mic !== 'granted' && el('div', { class: 'warn' }, 'The microphone isn\'t allowed yet. ',
       btn('Allow the microphone', openMicPage, { class: 'link' })),
-    s.speechLocal && st.speech !== 'available' && el('div', { class: 'warn' },
+    s.speechLocal && st.speech && st.speech !== 'available' && el('div', { class: 'warn' },
       `On-device transcription for ${s.lang}: ${st.speech || 'checking…'}. `, btn('Settings', () => openSettings(), { class: 'link' })),
     el('div', { class: 'line hint' }, `AI: ${chAiLabel(s.ai)}`, chAiReady(s.ai) ? '' : '. Cards and the record work without it. ',
       chAiReady(s.ai) ? null : btn('Connect', () => openSettings(), { class: 'link' })),
     el('label', { class: 'check' },
       el('input', { type: 'checkbox', checked: st.start.consent, onchange: (e) => { st.start.consent = e.target.checked; startBtn.disabled = !e.target.checked; } }),
       el('span', {}, 'Everyone in the conversation knows it is being transcribed')),
-    startBtn,
+    st.start.confirmDemo ? demoConfirm(tourId) : startBtn,
     st.status && !st.live && el('div', { class: 'error' }, st.status));
+}
+
+// Their audio, checked before Start rather than failing after it.
+function audioWarning(demo) {
+  const t = st.start.tabId ? Number(st.start.tabId) : null;
+  if (t && t !== st.invokedTabId) {
+    return el('div', { class: 'warn' }, 'That tab isn\'t ★ yet: Chrome only lets Call Helper hear a tab after you click its icon there (or press a Call Helper shortcut on it). Do that, then Start.');
+  }
+  if (!t && demo) {
+    return el('div', { class: 'warn' }, 'Their audio isn\'t set, so only you will be heard. On the call tab, click the Call Helper icon in the toolbar; the tab gets a ★ here.');
+  }
+  return null;
+}
+
+// The Demo Training tour picked as the playbook, or ''.
+const dtTourPicked = () => (st.start.playbookId.startsWith(CH_DT_PREFIX) ? st.start.playbookId.slice(CH_DT_PREFIX.length) : '');
+
+// Start with a tour that isn't playing yet: play it too? Always asked, so
+// the demo opens the way the person wants (a new tab, the call untouched).
+function demoConfirm(tourId) {
+  const t = (st.dtTours || []).find((x) => x.id === tourId);
+  return el('div', { class: 'confirm-box' },
+    el('p', {}, `Play “${t ? t.name : 'the tour'}” in Demo Training too? It opens in a new tab, so your call tab stays where it is, and the two stay in step.`),
+    el('div', { class: 'row' },
+      btn('Start both', () => startSession({ demo: true }), { class: 'primary', disabled: !st.start.consent }),
+      btn('Only listen', () => startSession({ demo: false }), { disabled: !st.start.consent }),
+      btn('Cancel', () => { st.start.confirmDemo = false; render(); }, { class: 'link' })));
 }
 
 // Under the playbook picker: what a Demo Training tour does here.
@@ -236,22 +293,35 @@ function dtHint() {
     playing ? ` It's on step ${pb.stepIndex + 1} of ${pb.totalSteps} now.` : ''}`;
 }
 
-// A tour playing in Demo Training is the likely plan for this call.
+// The tour playing in Demo Training, else the one open there, is the likely
+// plan for this call. Followed until the person picks a playbook here.
 function dtPreselect() {
-  const pb = st.dtPlayback;
-  if (!pb || st.live || st.start.playbookId) return;
-  if ((st.dtTours || []).some((t) => t.id === pb.tourId)) st.start.playbookId = CH_DT_PREFIX + pb.tourId;
+  if (st.live || st.start.picked) return;
+  const want = (st.dtPlayback && st.dtPlayback.tourId) || (st.dtOpen && st.dtOpen.tourId) || '';
+  if (want && (st.dtTours || []).some((t) => t.id === want)) st.start.playbookId = CH_DT_PREFIX + want;
 }
 
 async function refreshDt() {
-  st.dtTours = await chDtTours();
-  st.dtPlayback = (await chrome.storage.session.get('dtPlayback')).dtPlayback || (st.dtTours ? await chDtPlayback() : null);
+  const state = await chDtFreshState();
+  st.dtTours = state ? state.tours || [] : null;
+  st.dtOpen = chDtOpenOf(state);
+  st.dtPlayback = chDtPlaybackOf(state);
   if (st.start.playbookId.startsWith(CH_DT_PREFIX) && !(st.dtTours || []).some((t) => CH_DT_PREFIX + t.id === st.start.playbookId)) st.start.playbookId = '';
   dtPreselect();
 }
 
-async function startSession() {
+// opts.demo: also play the picked tour in Demo Training (asked first, see
+// demoConfirm); undefined means not asked yet.
+async function startSession(opts = {}) {
   st.status = '';
+  const tourId = dtTourPicked();
+  const playingIt = !!tourId && !!st.dtPlayback && st.dtPlayback.tourId === tourId;
+  if (tourId && !playingIt && opts.demo === undefined && (await chDtCan('playTour'))) {
+    st.start.confirmDemo = true;
+    render();
+    return;
+  }
+  st.start.confirmDemo = false;
   const res = await chrome.runtime.sendMessage({
     target: 'background', type: 'SESSION_START',
     playbookId: st.start.playbookId, tabId: st.start.tabId ? Number(st.start.tabId) : null,
@@ -262,9 +332,14 @@ async function startSession() {
     return;
   }
   st.start.consent = false;
+  st.start.demoNudge = '';
   if (!st.live) {
     const snap = await engineSnapshot();
     if (snap) { setLive(snap); go('live'); }
+  }
+  if (opts.demo && tourId) {
+    const r = await chDtPlayTour(tourId);
+    if (!r || !r.ok) { st.status = `Listening, but Demo Training didn't start the tour${r && r.error ? `: ${r.error}` : ''}. Press Play there.`; render(); }
   }
 }
 
@@ -390,27 +465,40 @@ function viewEdit() {
 
 function viewLive() {
   const s = st.live;
-  const q = inp('', () => {}, { class: 'grow', placeholder: 'Type a question, or press Alt+Shift+A' });
+  const q = inp('', () => {}, { class: 'grow', placeholder: 'Type a question, or just press Ask for what they said' });
   const askNow = () => { toEngine({ type: 'ASK', question: q.value.trim() }); q.value = ''; };
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') askNow(); });
   const find = inp(st.find, (v) => { st.find = v; renderFind(); }, { placeholder: 'Find a card…' });
   return el('div', {},
-    el('header', { class: 'top' },
-      el('div', { class: 'live-head grow' },
+    el('header', { class: 'top live-top' },
+      el('div', { class: 'live-head' },
         el('span', { class: 'rec' }, '●'), el('span', { id: 'live-timer' }, fmtClock(Date.now() - s.startedAt)),
         el('div', { class: 'chapter', id: 'live-chapter' }),
-        confirmBtn('stop', 'Stop', 'Stop and save?', stopSession))),
+        confirmBtn('stop', 'Stop', 'Stop and save?', stopSession)),
+      // Always in view: one click to any part of the page, and the mic.
+      el('nav', { class: 'jump' },
+        s.sources.me && el('span', { id: 'live-mute' }),
+        jumpBtn('Help', 'live-sug'),
+        s.playbook.mustCover.some((i) => i.text.trim()) && jumpBtn('Checklist', 'live-cover', 'nav-cover'),
+        s.playbook.cards.length > 0 && jumpBtn('Cards', 'live-find'),
+        jumpBtn('Transcript', 'live-transcript')),
+      el('div', { id: 'live-muted' })),
     el('div', { class: 'status', id: 'live-status' }, st.status),
     card(
       el('div', { class: 'meters' },
         s.sources.me && ['You', el('div', { class: 'meter' }, el('div', { class: 'bar', id: 'lv-me' }))],
         s.sources.them && ['Them', el('div', { class: 'meter' }, el('div', { class: 'bar', id: 'lv-them' }))]),
       s.sources.them && el('div', { class: 'share', id: 'live-share' }),
-      el('div', { class: 'row' }, q, btn('Ask', askNow, { class: 'primary' }))),
+      el('div', { class: 'row' }, q, btn('Ask', askNow, { class: 'primary', title: 'With the box empty: help with what they just said (Alt+Shift+A)' })),
+      s.sources.them && chAiReady(st.settings.ai) && check('Answer their questions automatically', st.settings.autoAsk, (on) => {
+        st.settings.autoAsk = on;
+        saveSettings();
+        toEngine({ type: 'AUTO_ASK', on });
+      })),
     el('div', { id: 'live-sug' }),
     s.playbook.mustCover.some((i) => i.text.trim()) && el('div', { id: 'live-cover' }),
-    s.playbook.cards.length > 0 && card(find, el('div', { id: 'find-results' })),
-    card(
+    s.playbook.cards.length > 0 && el('section', { class: 'card', id: 'live-find' }, find, el('div', { id: 'find-results' })),
+    el('section', { class: 'card', id: 'live-transcript' },
       el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Transcript'),
         btn(markLabel(s), () => toEngine({ type: 'MARK' }), { id: 'mark-btn', title: 'Mark this moment to find it later (Alt+Shift+M)' })),
       el('div', { class: 'turns', id: 'live-turns' }),
@@ -425,6 +513,7 @@ function renderLiveParts() {
   renderTurns();
   renderPartial();
   renderShare();
+  renderMute();
 }
 
 function stopSession() {
@@ -528,15 +617,30 @@ function renderSug() {
     }
   })();
   const earlier = s.suggestions.slice(0, -1).reverse().slice(0, 8);
+  const earlierList = earlier.length > 0 && el('details', { class: 'earlier', open: st.earlier, ontoggle: (e) => { st.earlier = e.target.open; } },
+    el('summary', {}, `Earlier (${s.suggestions.length - 1})`),
+    el('ul', {}, earlier.map((g) => el('li', { class: g.answered ? 'answered' : '' }, g.answered ? '✓ ' : '', el('i', {}, chClipWords(g.question, 14)), g.ai ? ` → ${g.ai.text}` : ''))));
+  // Answered (heard, or ticked): one line, so the next question stands out.
+  if (sug.answered && st.unfold !== sug.id) {
+    box.replaceChildren(el('section', { class: 'card sug folded' },
+      el('div', { class: 'row' },
+        el('span', { class: 'grow' }, '✓ Answered: ', el('i', {}, `“${chClipWords(sug.question, 12)}”`)),
+        btn('Show', () => { st.unfold = sug.id; renderSug(); }, { class: 'link' })),
+      earlierList));
+    return;
+  }
   box.replaceChildren(el('section', { class: 'card sug' },
-    el('div', { class: 'who' }, TRIGGER[sug.trigger] || ''),
+    el('div', { class: 'row' },
+      el('div', { class: 'who grow' }, TRIGGER[sug.trigger] || ''),
+      btn(sug.answered ? 'Fold' : '✓ Answered', () => {
+        if (sug.answered) { st.unfold = null; renderSug(); return; }
+        toEngine({ type: 'ANSWERED', id: sug.id });
+      }, { class: 'link', title: 'Fold it away; the next question shows here' })),
     el('div', { class: 'q' }, `“${chClipWords(sug.question, 40)}”`),
     ai,
     ids.map((id) => cardsById.get(id)).filter(Boolean).map((c) => cardEl(c, sug.ai && sug.ai.cardId === c.id)),
     !ids.length && s.playbook.cards.length > 0 && el('div', { class: 'hint' }, 'No card matched.'),
-    earlier.length > 0 && el('details', { class: 'earlier', open: st.earlier, ontoggle: (e) => { st.earlier = e.target.open; } },
-      el('summary', {}, `Earlier (${s.suggestions.length - 1})`),
-      el('ul', {}, earlier.map((g) => el('li', {}, el('i', {}, chClipWords(g.question, 14)), g.ai ? ` → ${g.ai.text}` : ''))))));
+    earlierList));
 }
 
 function coverOrder(s) {
@@ -554,16 +658,24 @@ function renderCover() {
   const items = coverOrder(s);
   const next = items.find((i) => !s.covered[i.id]);
   const done = items.filter((i) => s.covered[i.id]).length;
+  const nav = $('#nav-cover');
+  if (nav) nav.textContent = `Checklist ${done}/${items.length}`;
+  const row = (i) => {
+    const c = s.covered[i.id];
+    return el('li', {}, el('label', {},
+      el('input', { type: 'checkbox', checked: !!c, onchange: (e) => toEngine({ type: 'COVER', itemId: i.id, on: e.target.checked }) }),
+      el('span', { class: c ? 'done' : i.priority === 'high' ? 'hi' : '' }, i.text,
+        c && c.how === 'heard' ? el('span', { class: 'hint' }, ` · heard at ${fmtClock(c.at)}`) : null)));
+  };
+  // Covered items (heard or ticked) fold away under one line.
+  const open = items.filter((i) => !s.covered[i.id]);
+  const covered = items.filter((i) => s.covered[i.id]);
   box.replaceChildren(card(
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'To cover'), el('span', { class: 'hint' }, `${done} of ${items.length}`)),
     next ? el('div', { class: 'next' }, 'Next: ', el('b', {}, next.text)) : el('div', { class: 'next' }, 'All covered.'),
-    el('div', { class: 'cover' }, el('ul', {}, items.map((i) => {
-      const c = s.covered[i.id];
-      return el('li', {}, el('label', {},
-        el('input', { type: 'checkbox', checked: !!c, onchange: (e) => toEngine({ type: 'COVER', itemId: i.id, on: e.target.checked }) }),
-        el('span', { class: c ? 'done' : i.priority === 'high' ? 'hi' : '' }, i.text,
-          c && c.how === 'heard' ? el('span', { class: 'hint' }, ` · heard at ${fmtClock(c.at)}`) : null)));
-    })))));
+    el('div', { class: 'cover' }, el('ul', {}, open.map(row)),
+      covered.length > 0 && el('details', { open: st.coveredOpen, ontoggle: (e) => { st.coveredOpen = e.target.open; } },
+        el('summary', {}, `Covered (${covered.length})`), el('ul', {}, covered.map(row))))));
 }
 
 function renderFind() {
@@ -578,10 +690,46 @@ function renderFind() {
 }
 
 // Turns and marked moments in time order.
-function withMarks(turns, marks) {
+// Turns, marked moments and mic pauses in time order.
+function withMarks(turns, marks, pauses) {
   const out = turns.map((t) => ({ at: t.start, turn: t }));
-  (marks || []).filter((m) => !turns.length || m.at >= turns[0].start).forEach((m) => out.push({ at: m.at, mark: m }));
+  const shown = (at) => !turns.length || at >= turns[0].start;
+  (marks || []).filter((m) => shown(m.at)).forEach((m) => out.push({ at: m.at, mark: m }));
+  (pauses || []).filter((p) => shown(p.from)).forEach((p) => out.push({ at: p.from, pause: p }));
   return out.sort((a, b) => a.at - b.at);
+}
+
+const pauseText = (p) => `${p.who === 'them' ? 'Their audio' : 'Your mic'} paused${p.to !== null && p.to !== undefined ? ` until ${fmtClock(p.to)}` : ''}`;
+const pauseRow = (p) => el('div', { class: 'markrow pause' }, el('span', { class: 't' }, fmtClock(p.from)), `🔇 ${pauseText(p)}`);
+
+// Pausing your mic only stops Call Helper listening; the call app still
+// hears you, so say that every time.
+function muteMe() { toEngine({ type: 'MUTE', who: 'me' }); }
+
+// A button in the bar that scrolls to one part of the page.
+function jumpBtn(label, target, id) {
+  return btn(label, () => {
+    const t = document.getElementById(target);
+    if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, { class: 'chip', id });
+}
+
+function renderMute() {
+  const box = $('#live-mute');
+  if (!box || !st.live) return;
+  const off = !!st.live.muted.me;
+  box.replaceChildren(btn(off ? '🔇' : '🎙', muteMe, {
+    class: off ? 'chip primary' : 'chip',
+    title: off ? 'Call Helper isn\'t listening to you. Resume (Alt+Shift+P)' : 'Pause my mic, here only: the call still hears you (Alt+Shift+P)',
+  }));
+  const warn = $('#live-muted');
+  if (warn) {
+    warn.replaceChildren(off ? el('div', { class: 'warn row' },
+      el('span', { class: 'grow' }, 'Not listening to you. The call still hears you.'),
+      btn('Resume', muteMe, { class: 'chip primary', title: 'Alt+Shift+P' })) : '');
+  }
+  const lv = $('#lv-me');
+  if (lv) lv.parentElement.classList.toggle('off', !!st.live.muted.me);
 }
 
 const markRow = (m) => el('div', { class: 'markrow' }, el('span', { class: 't' }, fmtClock(m.at)), '★ Marked');
@@ -607,7 +755,7 @@ function renderTurns() {
   const box = $('#live-turns');
   if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.replaceChildren(...withMarks(st.live.turns.slice(-60), st.live.marks).map(({ turn: t, mark }) => (mark ? markRow(mark)
+  box.replaceChildren(...withMarks(st.live.turns.slice(-60), st.live.marks, st.live.pauses).map(({ turn: t, mark, pause }) => (pause ? pauseRow(pause) : mark ? markRow(mark)
     : el('div', { class: `turn ${t.who}${t.provisional ? ' prov' : ''}` },
       el('span', { class: 't' }, fmtClock(t.start)),
       el('span', { class: 'w' }, t.who === 'me' ? 'You' : 'Them'),
@@ -633,10 +781,14 @@ function viewCompact() {
   if (!s) {
     const pb = st.dtPlayback;
     const tour = pb && (st.dtTours || []).find((t) => t.id === pb.tourId);
+    const callTab = st.tabs.find((t) => t.id === st.invokedTabId);
     return el('div', { class: 'compact' },
       el('div', { class: 'row' },
         el('span', { class: 'grow' }, el('b', {}, 'Not listening.')),
         btn('Start a session…', askForRoom, { class: 'primary' })),
+      st.start.demoNudge && el('div', { class: 'warn' }, `▶ The demo is playing but nothing is listening. Open this to start.`),
+      el('div', { class: 'hint clamp' }, callTab ? `★ Their audio: ${callTab.title}`
+        : 'Their audio: not set. On the call tab, click the Call Helper icon.'),
       el('div', { class: 'hint clamp' }, st.status || (tour
         ? `Ready to follow “${tour.name}”: each step becomes a part, and its notes what to look up.`
         : 'Listens to the call, finds answers in what you prepared, and keeps track of what you still mean to cover.')));
@@ -646,7 +798,9 @@ function viewCompact() {
   const part = agenda.find((a) => cur && a.id === cur.id) || agenda[0] || null;
   const sug = s.suggestions[s.suggestions.length - 1];
   let help = el('span', { class: 'hint' }, 'Their questions and the AI\'s help show here.');
-  if (sug) {
+  if (sug && sug.answered) {
+    help = el('span', { class: 'hint' }, `✓ Answered “${chClipWords(sug.question, 8)}”. The next question shows here.`);
+  } else if (sug) {
     const said = streamingText(sug.partial);
     const byId = new Map(s.playbook.cards.map((c) => [c.id, c]));
     const best = sug.cards.map((id) => byId.get(id)).find(Boolean);
@@ -667,7 +821,9 @@ function viewCompact() {
       el('span', { class: 'rec' }, '●'), el('span', { id: 'live-timer' }, fmtClock(Date.now() - s.startedAt)),
       el('span', { class: 'grow part', title: part ? part.title : '' }, part ? part.title : ''),
       btn('Ask', () => toEngine({ type: 'ASK', question: '' }), { class: 'primary', title: 'Help with what was just said (Alt+Shift+A)' }),
-      btn(s.marks.length ? `★ ${s.marks.length}` : '★', () => toEngine({ type: 'MARK' }), { title: 'Mark this moment (Alt+Shift+M)' })),
+      btn(s.marks.length ? `★ ${s.marks.length}` : '★', () => toEngine({ type: 'MARK' }), { title: 'Mark this moment (Alt+Shift+M)' }),
+      s.sources.me && btn(s.muted && s.muted.me ? '🔇' : '🎙', muteMe, { class: s.muted && s.muted.me ? 'primary' : '', title: s.muted && s.muted.me ? 'Your mic is paused here (the call still hears you). Resume (Alt+Shift+P)' : 'Pause my mic, here only (Alt+Shift+P)' })),
+    s.muted && s.muted.me && el('div', { class: 'warn' }, '🔇 Not listening to you. The call still hears you.'),
     st.status && el('div', { class: 'status' }, st.status),
     el('div', { class: 'clamp' }, help),
     items.length > 0 && el('div', { class: 'hint clamp' },
@@ -700,7 +856,8 @@ function recordMarkdown(s) {
   if (s.marks.length) { L.push('', '## Marked moments'); s.marks.forEach((m) => L.push(`- ${fmtClock(m.at)}${m.note ? ` · ${m.note}` : ''}`)); }
   L.push('', '## Transcript');
   let chapter = null;
-  withMarks(s.turns, s.marks).forEach(({ turn: t, mark }) => {
+  withMarks(s.turns, s.marks, s.pauses).forEach(({ turn: t, mark, pause }) => {
+    if (pause) { L.push('', `**🔇 ${pauseText(pause)}** (${fmtClock(pause.from)})`); return; }
     if (mark) { L.push('', `**★ Marked at ${fmtClock(mark.at)}**`); return; }
     if (t.chapterId !== chapter) {
       chapter = t.chapterId;
@@ -729,7 +886,8 @@ function viewRecord() {
   const help = s.suggestions.filter((g) => g.ai);
   let chapter = null;
   const transcript = [];
-  withMarks(s.turns, s.marks).forEach(({ turn: t, mark }) => {
+  withMarks(s.turns, s.marks, s.pauses).forEach(({ turn: t, mark, pause }) => {
+    if (pause) { transcript.push(pauseRow(pause)); return; }
     if (mark) { transcript.push(markRow(mark)); return; }
     if (t.chapterId !== chapter) {
       chapter = t.chapterId;
@@ -947,6 +1105,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     case 'covered': if (s) { s.covered = msg.covered; renderCover(); } break;
     case 'suggestion': if (s) { upsert(s.suggestions, msg.suggestion); renderSug(); } break;
     case 'chapters': if (s) { s.chapters = msg.chapters; renderChapter(); renderCover(); } break;
+    case 'muted': if (s) { s.muted = msg.muted || {}; s.pauses = msg.pauses || []; renderMute(); renderTurns(); } break;
     case 'marks': if (s) { const added = msg.marks.length > s.marks.length; s.marks = msg.marks; renderMarks(added); } break;
     default: break;
   }
@@ -963,15 +1122,26 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     st.invokedTabId = changes.invokedTabId.newValue;
     await refreshTabs();
     if (st.invokedTabId && st.tabs.some((t) => t.id === st.invokedTabId)) st.start.tabId = String(st.invokedTabId);
+    if (!st.live) askForRoom();
     if (st.view === 'home') render();
   }
   // Demo Training's snapshot: tours made or renamed there show up here.
   if (area === 'session' && changes.dtState && changes.dtState.newValue) {
     st.dtTours = changes.dtState.newValue.tours || [];
+    st.dtOpen = chDtOpenOf(changes.dtState.newValue);
+    dtPreselect();
     if (st.view === 'home' && !st.live && calm()) render();
   }
   if (area === 'session' && changes.dtPlayback) {
+    const was = changes.dtPlayback.oldValue || null;
     st.dtPlayback = changes.dtPlayback.newValue || null;
+    // Play pressed in Demo Training with nothing listening: make room and
+    // ask for their audio, so the call isn't missed.
+    if (st.dtPlayback && !st.live && (!was || was.tourId !== st.dtPlayback.tourId)) {
+      st.start.demoNudge = st.dtPlayback.tourName || 'the tour';
+      askForRoom();
+    }
+    if (!st.dtPlayback) st.start.demoNudge = '';
     if (st.dtPlayback && !(st.dtTours || []).some((t) => t.id === st.dtPlayback.tourId)) st.dtTours = await chDtTours();
     dtPreselect();
     if (st.view === 'home' && calm()) render();

@@ -13,13 +13,17 @@
 // browser, and each side only listens to the IDs below.
 //
 //   Demo Training tells Call Helper  STATE {state}: the whole picture, sent
-//                                    whenever tours, the playing step or the
-//                                    checklist ticks change (see bridgeState)
+//                                    whenever tours, the open tour, the
+//                                    playing step or the checklist ticks
+//                                    change (see bridgeState)
 //   Call Helper asks Demo Training   PING → {ok, app, version, protocol, actions}
 //                                    GET_STATE → {ok, state}
 //                                    GET_TOUR {tourId} → {ok, tour}
 //                                    ACTION {name, args} → {ok} or {ok, error}
-//   Demo Training asks Call Helper   PING → {ok, app, version, protocol, embed}
+//   Demo Training asks Call Helper   PING → {ok, app, version, protocol, embed,
+//                                    callTabId}: callTabId is the tab Call
+//                                    Helper listens to (or is set to), so
+//                                    Demo Training never plays a tour in it
 //
 // Rules that keep either side from breaking the other:
 // - Read what you understand, ignore what you don't. New fields go in the
@@ -44,8 +48,22 @@ const BRIDGE = {
   // What Call Helper may ask Demo Training to do (ACTION {name, args}).
   //   tickCheck {stepId, n, on}: tick or untick checklist line n (counted
   //   among the step's checklist lines, from 0) for the run in progress.
-  actions: ['tickCheck'],
+  //   playTour {tourId, stepIndex}: play a tour from that step (default 0)
+  //   in a new tab, leaving the call's tab alone. Call Helper asks only
+  //   after the person said yes to starting the demo too.
+  actions: ['tickCheck', 'playTour'],
+  // Web call apps. A tab on one of these is a call: a tour never plays in it,
+  // since navigating would drop the person out of the call.
+  callHosts: ['meet.google.com', 'zoom.us', 'zoom.com', 'teams.microsoft.com', 'teams.live.com', 'teams.cloud.microsoft',
+    'webex.com', 'whereby.com', 'riverside.fm', 'riverside.com', 'streamyard.com', 'discord.com', 'gather.town', 'around.co'],
 };
+
+// Is this address a web call (BRIDGE.callHosts, or a subdomain of one)?
+function bridgeIsCallUrl(url) {
+  let host = '';
+  try { host = new URL(url).hostname; } catch (e) { return false; }
+  return BRIDGE.callHosts.some((h) => host === h || host.endsWith(`.${h}`));
+}
 
 // A notes line starting with "[ ]" (or "- [ ]", or "[x]" for ticked) is a
 // checklist line. Same rule as Demo Training's CHECK_LINE.
@@ -82,8 +100,10 @@ function bridgeTour(tour) {
 
 // The snapshot Demo Training sends. `ticks`: stepId -> [true/false per
 // checklist line] for this run, as Demo Training's panel keeps them; a line
-// nobody has ticked yet counts as written.
-function bridgeState({ version, tours, playback, ticks }) {
+// nobody has ticked yet counts as written. `openTourId`: the tour its side
+// panel is showing (being prepared or about to be played), if any; it
+// becomes `open: {tourId, tourName}`.
+function bridgeState({ version, tours, playback, ticks, openTourId }) {
   const list = Object.values(tours || {})
     .map((t) => ({ id: t.id, name: t.name || '', steps: (t.steps || []).length, createdAt: t.createdAt || 0 }))
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -109,7 +129,9 @@ function bridgeState({ version, tours, playback, ticks }) {
       checks,
     };
   }
-  return { protocol: BRIDGE.protocol, app: 'demo-training', version: version || '', tours: list, playing };
+  const shown = openTourId && tours && tours[openTourId];
+  const open = shown ? { tourId: shown.id, tourName: shown.name || '' } : null;
+  return { protocol: BRIDGE.protocol, app: 'demo-training', version: version || '', tours: list, open, playing };
 }
 
 // Call Helper's must-cover item ids for checklist lines: "dtk:<stepId>:<n>".

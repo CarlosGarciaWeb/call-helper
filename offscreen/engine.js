@@ -16,6 +16,7 @@ const E = {
   ctx: null,
   watch: { me: null, them: null },
   tr: { me: null, them: null },
+  src: { me: null, them: null }, // the captured streams, to pause one
   b: { me: null, them: null }, // turn being assembled per speaker
   index: null,
   queue: null,
@@ -106,6 +107,8 @@ async function engineStart(o) {
     covered: {},
     suggestions: [],
     marks: [],
+    muted: {}, // who: true while Call Helper isn't listening to them
+    pauses: [], // {who, from, to}: when, for the record
   };
   E.index = chCardIndex(E.pb.cards);
   E.queue = chQueue();
@@ -142,6 +145,7 @@ async function engineStart(o) {
     ['me', 'them'].forEach((who) => {
       if (E.tr[who]) { E.tr[who].stop(); E.tr[who] = null; }
       if (E.watch[who]) { E.watch[who].stop(); E.watch[who] = null; }
+      E.src[who] = null;
     });
     E.ctx = null;
     E.s = null;
@@ -158,10 +162,13 @@ async function engineStart(o) {
 
 async function engineStop() {
   if (!E.s) return null;
+  if (E.askAfter) { clearTimeout(E.askAfter.timer); E.askAfter = null; }
+  (E.s.pauses || []).forEach((p) => { if (p.to === null) p.to = now(); });
   ['me', 'them'].forEach((who) => {
     if (E.b[who] && E.b[who].pending) flush(who);
     if (E.tr[who]) { E.tr[who].stop(); E.tr[who] = null; }
     if (E.watch[who]) { E.watch[who].stop(); E.watch[who] = null; }
+    E.src[who] = null;
     E.b[who] = null;
   });
   E.queue.clear();
@@ -178,6 +185,7 @@ async function engineStop() {
 
 function listen(who, stream, passthrough) {
   E.s.sources[who] = true;
+  E.src[who] = stream;
   E.b[who] = { speaking: false, pending: null, finals: [], partial: '', timer: null, last: null };
   E.watch[who] = chWatchStream(E.ctx, stream, {
     passthrough,
@@ -194,7 +202,7 @@ function listen(who, stream, passthrough) {
     lang: E.settings.lang,
     local: E.settings.speechLocal,
     track: who === 'them' ? stream.getAudioTracks()[0] : null,
-    onPartial: (text) => { E.b[who].partial = text; emit('partial', { who, text }); },
+    onPartial: (text) => { if (E.s.muted[who]) return; E.b[who].partial = text; emit('partial', { who, text }); },
     onFinal: (text) => gotFinal(who, text),
     onError: (m) => status(`Transcribing ${who === 'me' ? 'you' : 'the call'}: ${m}`),
   });
@@ -202,6 +210,7 @@ function listen(who, stream, passthrough) {
 }
 
 function turnStart(who) {
+  if (E.s.muted[who]) return;
   const b = E.b[who];
   if (b.pending) flush(who); // a new turn began before the last one's words arrived
   b.speaking = true;
@@ -209,6 +218,7 @@ function turnStart(who) {
 }
 
 function turnEnd(who, seg) {
+  if (E.s.muted[who]) return;
   const b = E.b[who];
   b.speaking = false;
   b.pending = { start: Math.round(seg.start - E.t0), end: Math.round(seg.end - E.t0) };
@@ -221,6 +231,16 @@ function flush(who) {
   if (!b || !b.pending) return;
   clearTimeout(b.timer);
   const text = (b.finals.join(' ') || b.partial || '').trim();
+  if (b.absorbed && !text && b.last) {
+    // This turn's only words went to the last turn: one turn, not two.
+    b.last.end = b.pending.end;
+    b.pending = null;
+    b.absorbed = false;
+    emit('turn', { turn: b.last });
+    save();
+    return;
+  }
+  b.absorbed = false;
   const turn = {
     id: chUid('t'), who, start: b.pending.start, end: b.pending.end, text,
     provisional: !b.finals.length && !!b.partial, chapterId: chapterId(),
@@ -236,11 +256,31 @@ function flush(who) {
   onTurn(turn);
 }
 
+// True when two texts start with the same first few words (a partial and the
+// final that grew from it).
+function sameOpening(a, b) {
+  const words = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean);
+  const x = words(a), y = words(b);
+  const n = Math.min(4, x.length, y.length);
+  return n >= 2 && x.slice(0, n).join(' ') === y.slice(0, n).join(' ');
+}
+
 function gotFinal(who, text) {
   const b = E.b[who];
-  if (!b || !text) return;
+  if (!b || !text || E.s.muted[who]) return;
   b.partial = '';
   emit('partial', { who, text: '' });
+  if ((b.speaking || b.pending) && !b.finals.length && b.last && b.last.provisional
+      && sameOpening(b.last.text, text)) {
+    // The last turn's words, arriving after a new turn began: they belong to
+    // the last turn, or the record shows the same sentence twice.
+    b.last.text = text;
+    b.last.provisional = false;
+    b.absorbed = true;
+    emit('turn', { turn: b.last });
+    save();
+    return;
+  }
   if (b.speaking || b.pending) { b.finals.push(text); return; }
   const quietFor = now() - (b.last ? b.last.end : -1e9);
   if (b.last && quietFor < 4000) {
@@ -276,11 +316,34 @@ function gotFinal(who, text) {
 // ---------- after each turn ----------
 
 function onTurn(turn) {
+  // Ask was pressed while they were still talking: this is the question.
+  if (turn.who === 'them' && E.askAfter) {
+    clearTimeout(E.askAfter.timer);
+    E.askAfter = null;
+    ask({ trigger: 'hotkey', question: turn.text || '', priority: 0 });
+    return;
+  }
   if (!turn.text) return;
-  if (turn.who === 'me') coverCheck(turn);
+  if (turn.who === 'me') { coverCheck(turn); answeredCheck(turn); }
   if (turn.who === 'them' && chLooksLikeQuestion(turn.text)) {
     ask({ trigger: 'question', question: turn.text, priority: 1, useAi: E.settings.autoAsk });
   }
+}
+
+// You've answered a question once you've said a dozen words or so after the
+// help for it appeared; the panel then folds it away. A slip ("let me
+// check") isn't enough. Ticked by hand with ANSWERED.
+const CH_ANSWERED_WORDS = 12;
+function answeredCheck(turn) {
+  const words = turn.text.split(/\s+/).filter(Boolean).length;
+  E.s.suggestions.forEach((g) => {
+    if (g.answered || turn.end <= g.at) return;
+    g.saidAfter = (g.saidAfter || 0) + words;
+    if (g.saidAfter < CH_ANSWERED_WORDS) return;
+    g.answered = { at: turn.end, how: 'heard' };
+    emit('suggestion', { suggestion: g });
+  });
+  save();
 }
 
 function coverCheck(turn) {
@@ -291,6 +354,20 @@ function coverCheck(turn) {
     changed = true;
   });
   if (changed) { emit('covered', { covered: E.s.covered }); save(); }
+}
+
+// Ask with nothing typed (the button or Alt+Shift+A). Pressed while they're
+// still mid-sentence, wait for their turn to end and answer that, not the
+// question before it. Half a minute at most, then use what's there.
+function askNow(priority) {
+  const b = E.b.them;
+  if (b && (b.speaking || b.pending)) {
+    if (E.askAfter) return;
+    E.askAfter = { timer: setTimeout(() => { E.askAfter = null; ask({ trigger: 'hotkey', question: '', priority }); }, 30000) };
+    status('Got it: helping as soon as they finish.');
+    return;
+  }
+  ask({ trigger: 'hotkey', question: '', priority });
 }
 
 function lastQuestion() {
@@ -365,6 +442,32 @@ async function runAsk(sug, ranked, signal) {
 
 // ---------- commands from the side panel and hotkeys ----------
 
+// Pause listening to one side (normally you): what's being said stops being
+// transcribed, saved or sent anywhere. Only inside Call Helper: the call
+// still hears you. A turn in progress is kept up to the pause.
+function setMuted(who, on) {
+  if (!E.s || !E.s.sources[who] || !!E.s.muted[who] === !!on) return;
+  const b = E.b[who];
+  const tracks = E.src[who] ? E.src[who].getAudioTracks() : [];
+  if (on) {
+    if (b && b.speaking && !b.pending) b.pending = { start: Math.max(0, now() - 3000), end: now() };
+    if (b) { b.speaking = false; flush(who); b.partial = ''; }
+    emit('partial', { who, text: '' });
+    if (E.tr[who]) E.tr[who].stop();
+    tracks.forEach((t) => { t.enabled = false; });
+    E.s.muted[who] = true;
+    E.s.pauses.push({ who, from: now(), to: null });
+  } else {
+    tracks.forEach((t) => { t.enabled = true; });
+    delete E.s.muted[who];
+    if (E.tr[who]) E.tr[who].start();
+    const open = [...E.s.pauses].reverse().find((p) => p.who === who && p.to === null);
+    if (open) open.to = now();
+  }
+  emit('muted', { muted: E.s.muted, pauses: E.s.pauses });
+  save();
+}
+
 function setChapter({ delta, id }) {
   const agenda = E.pb.agenda;
   if (!agenda.length) return;
@@ -387,7 +490,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!E.s) { sendResponse({ ok: false, error: 'No session is running.' }); return undefined; }
   }
   switch (msg.type) {
-    case 'ASK': ask({ trigger: msg.question ? 'typed' : 'hotkey', question: msg.question, priority: 0 }); break;
+    case 'ASK':
+      if (msg.question) ask({ trigger: 'typed', question: msg.question, priority: 0 });
+      else askNow(0);
+      break;
     case 'CHAPTER': setChapter(msg); break;
     case 'COVER':
       if (msg.on) E.s.covered[msg.itemId] = { at: now(), how: 'ticked' };
@@ -395,6 +501,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       emit('covered', { covered: E.s.covered });
       save();
       break;
+    case 'MUTE': {
+      const who = msg.who || 'me';
+      if (E.s) setMuted(who, typeof msg.on === 'boolean' ? msg.on : !E.s.muted[who]);
+      break;
+    }
+    case 'ANSWERED': {
+      const g = E.s && E.s.suggestions.find((x) => x.id === msg.id);
+      if (g) {
+        g.answered = msg.on === false ? null : { at: now(), how: 'ticked' };
+        emit('suggestion', { suggestion: g });
+        save();
+      }
+      break;
+    }
+    case 'AUTO_ASK': if (E.settings) E.settings.autoAsk = !!msg.on; break;
     case 'MARK': {
       const mark = { id: chUid('k'), at: now(), note: msg.note || '' };
       E.s.marks.push(mark);

@@ -28,8 +28,12 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["sidepanel/panel.html"],
-      "extension_ids": ["koimfmlnmhheamncgfhdhibmdkpfhdop"]
+      "resources": [
+        "sidepanel/panel.html"
+      ],
+      "extension_ids": [
+        "koimfmlnmhheamncgfhdhibmdkpfhdop"
+      ]
     }
   ],
   "action": {
@@ -59,6 +63,12 @@
         "default": "Alt+Shift+M"
       },
       "description": "Mark this moment in the record"
+    },
+    "mute-me": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Pause or resume listening to my microphone"
     }
   },
   "icons": {

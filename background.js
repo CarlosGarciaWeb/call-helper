@@ -79,9 +79,14 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     // Demo Training checking we're here. `embed` is the page it may show at
     // the bottom of its own side panel (see web_accessible_resources): this
     // same panel, run by this extension, so nothing is rebuilt over there.
+    // callTabId: the tab being listened to, or set to be, so Demo Training
+    // never plays a tour in it.
     case 'PING':
-      sendResponse({ ok: true, app: 'call-helper', version: chrome.runtime.getManifest().version, protocol: BRIDGE.protocol, embed: BRIDGE.embedPath });
-      break;
+      chrome.storage.session.get(['callTabId', 'invokedTabId']).then((d) => {
+        const callTabId = Number.isInteger(d.callTabId) ? d.callTabId : Number.isInteger(d.invokedTabId) ? d.invokedTabId : null;
+        sendResponse({ ok: true, app: 'call-helper', version: chrome.runtime.getManifest().version, protocol: BRIDGE.protocol, embed: BRIDGE.embedPath, callTabId });
+      });
+      return true;
     default:
       sendResponse({ ok: false, error: `Unknown request ${msg.type}` });
   }
@@ -98,13 +103,29 @@ chrome.runtime.onMessage.addListener((msg) => {
 const OFFSCREEN_URL = 'offscreen/offscreen.html';
 const OWN_PAGES = chrome.runtime.getURL('');
 
+// This panel shown inside Demo Training's side panel, per window (see
+// shared/demotraining.js). The page says which window it's in.
+const embeds = new Map(); // port -> windowId
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'ch-embed') return;
+  port.onMessage.addListener((m) => { if (m && Number.isInteger(m.windowId)) embeds.set(port, m.windowId); });
+  port.onDisconnect.addListener(() => embeds.delete(port));
+});
+
+// A click on the icon (or a shortcut) on a web page lets Chrome hand us that
+// tab's audio: remember the tab as "their audio".
+function markTab(tab) {
+  if (!tab || (tab.url || '').startsWith(OWN_PAGES) || !/^https?:/.test(tab.url || '')) return;
+  chrome.storage.session.set({ invokedTabId: tab.id });
+  chrome.runtime.sendMessage({ target: 'lab', kind: 'invoked', tabId: tab.id }).catch(() => {});
+}
+
 chrome.action.onClicked.addListener((tab) => {
-  // Must be called straight from the click, before anything is awaited.
-  chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-  if (!(tab.url || '').startsWith(OWN_PAGES) && /^https?:/.test(tab.url || '')) {
-    chrome.storage.session.set({ invokedTabId: tab.id });
-    chrome.runtime.sendMessage({ target: 'lab', kind: 'invoked', tabId: tab.id }).catch(() => {});
-  }
+  // With this panel already showing inside Demo Training's, the click only
+  // marks the tab: opening ours would push Demo Training's panel away.
+  // Must be decided straight from the click, before anything is awaited.
+  if (![...embeds.values()].includes(tab.windowId)) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  markTab(tab);
 });
 
 async function offscreenOpen() {
@@ -137,7 +158,7 @@ async function streamIdFor(tabId) {
   try {
     return await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
   } catch (e) {
-    throw new Error(`Can't listen to that tab yet: go to it, click the Call Helper icon there, and start again. (${e.message})`);
+    throw new Error(`Chrome hasn't let Call Helper hear that tab yet. Go to the call tab and click the Call Helper icon in the toolbar (or press any Call Helper shortcut there), then press Start again. (${e.message})`);
   }
 }
 
@@ -158,6 +179,7 @@ async function handle(msg) {
       const streamId = msg.tabId ? await streamIdFor(msg.tabId) : null;
       const res = await chrome.runtime.sendMessage({ target: 'engine', type: 'START', settings, playbook, streamId });
       if (!res || !res.ok) await offscreenClose();
+      else if (msg.tabId) chrome.storage.session.set({ callTabId: msg.tabId });
       // A tour that's already playing: start on the step it's showing.
       else if (playbook.source) {
         dtCovered = {};
@@ -168,6 +190,7 @@ async function handle(msg) {
       return res || { ok: false, error: 'The background page did not answer.' };
     }
     case 'SESSION_STOP': {
+      chrome.storage.session.remove('callTabId');
       const res = await chrome.runtime.sendMessage({ target: 'engine', type: 'STOP' }).catch(() => null);
       await offscreenClose();
       return res || { ok: true };
@@ -202,9 +225,12 @@ const COMMANDS = {
   ask: { type: 'ASK' },
   'next-chapter': { type: 'CHAPTER', delta: 1 },
   mark: { type: 'MARK' },
+  'mute-me': { type: 'MUTE', who: 'me' },
 };
 
-chrome.commands.onCommand.addListener(async (command) => {
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  // A shortcut on the call tab counts as a click on the icon there.
+  if (tab && !(await sessionRunning())) markTab(tab);
   if (!COMMANDS[command] || !(await offscreenOpen())) return;
   chrome.runtime.sendMessage({ target: 'engine', ...COMMANDS[command] }).catch(() => {});
 });
